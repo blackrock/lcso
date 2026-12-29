@@ -231,9 +231,11 @@ fn envelope_ee(
     if f.lower.is_finite() && g.upper.is_infinite() && g.is_affine() {
         let h = BoundedQuadratic::new_extended(0., g.b, f.eval(f.lower) - g.b * f.lower);
         // because h connects to the lower of endpoint of f, we need its derivative to be smaller
-        // than that of f
-        if utils::approx_le(h.b, f.eval_derivative(f.lower)) {
-            // TODO: correct?
+        // than that of f. h has the same slope as g, so it lower bounds g if it does so at a
+        // single point in the domain of g
+        if utils::approx_le(h.b, f.eval_derivative(f.lower))
+            && utils::approx_le(h.eval(g.lower), g.eval(g.lower))
+        {
             env.push(h.restrict_domain(f.lower, g.upper));
             return (true, false);
         }
@@ -260,8 +262,11 @@ fn envelope_ee(
     if g.upper.is_infinite() && g.is_affine() {
         let h = BoundedQuadratic::new_extended(0., g.b, f.eval(f.upper) - g.b * f.upper);
         // by construction, h has the same slope as g. therefore, it is sufficient to check
-        // that h lower bounds g at a single point in the domain of g
-        if utils::approx_le(h.eval(g.lower), g.eval(g.lower)) {
+        // that h lower bounds g at a single point in the domain of g. because h connects to the
+        // upper endpoint of f, its slope must also be larger than that of f at that endpoint
+        if utils::approx_le(f.eval_derivative(f.upper), h.b)
+            && utils::approx_le(h.eval(g.lower), g.eval(g.lower))
+        {
             env.push(f);
             env.push(h.restrict_domain(f.upper, f64::INFINITY));
             return (f.is_point(), false);
@@ -792,6 +797,34 @@ mod tests {
         assert_eq!(env.len(), 1);
         assert_eq!(env[0].b, line.b);
         assert_ne!(env[0].c, line.c);
+    }
+
+    #[test]
+    fn test_envelope_leaves_quad_before_its_upper_endpoint() {
+        // x^2 on [0, 1] and x + 3 on [2, inf). the line with slope 1 is tangent to x^2 at 1/2
+        let quad = BoundedQuadratic::new(0., 1., 1., 0., 0.);
+        let line = BoundedQuadratic::new(2., f64::INFINITY, 0., 1., 3.);
+        let env = envelope(&PiecewiseQuadratic::new(vec![quad, line]));
+        assert!(env.is_convex());
+        assert_eq!(env.len(), 2);
+        assert_eq!(env[0], BoundedQuadratic::new(0., 0.5, 1., 0., 0.));
+        assert_eq!(
+            env[1],
+            BoundedQuadratic::new(0.5, f64::INFINITY, 0., 1., -0.25)
+        );
+    }
+
+    #[test]
+    fn test_envelope_is_below_infinite_affine_piece() {
+        // x^2 on [1, 2] and x - 2 on [2, inf). the envelope connects (1, 1) and (2, 0)
+        let quad = BoundedQuadratic::new(1., 2., 1., 0., 0.);
+        let line = BoundedQuadratic::new(2., f64::INFINITY, 0., 1., -2.);
+        let env = envelope(&PiecewiseQuadratic::new(vec![quad, line]));
+        assert!(env.is_convex());
+        assert_eq!(env.eval(1.), 1.);
+        assert_eq!(env.eval(1.5), 0.5);
+        assert_eq!(env.eval(2.), 0.);
+        assert_eq!(env.eval(3.), 1.);
     }
 
     #[test]
